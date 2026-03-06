@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "atomicoffe",
+  "version": "${version}",
+  "name": "atomicoffe",
+  "description": "",
+  "authors": [],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/atomicoffe/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-datagen": [
+      "de.nexusrealms.atomicoffe.client.AtomicoffeDataGenerator"
+    ],
+    "client": [
+      "de.nexusrealms.atomicoffe.client.AtomicoffeClient"
+    ],
+    "main": [
+      "de.nexusrealms.atomicoffe.Atomicoffe"
+    ]
+  },
+  "mixins": [
+    "atomicoffe.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}"
+  }
+}

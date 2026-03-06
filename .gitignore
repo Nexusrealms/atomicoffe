@@ -1,0 +1,35 @@
+# ── Gradle build outputs ──────────────────────────────────────────────────────
+.gradle/
+build/
+
+# ── IDE files ─────────────────────────────────────────────────────────────────
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.code-workspace
+
+# ── Eclipse ───────────────────────────────────────────────────────────────────
+.project
+.classpath
+.settings/
+bin/
+
+# ── Java ──────────────────────────────────────────────────────────────────────
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# ── Fabric / Minecraft dev environment ───────────────────────────────────────
+run/
+!run/atomicoffe/
+
+# ── OS files ──────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Loom cache ───────────────────────────────────────────────────────────────
+.loom/
+loom-cache/

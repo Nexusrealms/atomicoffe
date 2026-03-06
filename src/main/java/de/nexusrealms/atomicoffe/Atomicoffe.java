@@ -1,0 +1,165 @@
+package de.nexusrealms.atomicoffe;
+
+import de.nexusrealms.atomicoffe.api.CommandAPI;
+import de.nexusrealms.atomicoffe.api.LootAPI;
+import de.nexusrealms.atomicoffe.api.SchedulerAPI;
+import de.nexusrealms.atomicoffe.command.ReloadCommand;
+import de.nexusrealms.atomicoffe.event.BlockEventContext;
+import de.nexusrealms.atomicoffe.event.EntityEventContext;
+import de.nexusrealms.atomicoffe.event.LuaEventBus;
+import de.nexusrealms.atomicoffe.event.PlayerEventContext;
+import de.nexusrealms.atomicoffe.resource.ScriptResourceLoader;
+import de.nexusrealms.atomicoffe.script.ScriptManager;
+import de.nexusrealms.atomicoffe.script.ScriptPhase;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityCombatEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.ActionResult;
+import org.luaj.vm2.LuaTable;
+import org.luaj.vm2.LuaValue;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class Atomicoffe implements ModInitializer {
+
+    public static final String MOD_ID = "atomicoffe";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    /** Reference to the running server; null when no server is active. */
+    public static MinecraftServer currentServer = null;
+
+    @Override
+    public void onInitialize() {
+        LOGGER.info("[atomicoffe] Initializing Lua scripting engine...");
+
+        // 1. Ensure asset/data directories exist
+        ScriptResourceLoader.ensureDirs();
+
+        // 2. Register the Fabric loot-modify hook
+        LootAPI.registerFabricEvents();
+
+        // 3. Register the Brigadier command callback
+        CommandAPI.registerCommandCallback();
+
+        // 4. Load startup scripts
+        ScriptManager.INSTANCE.loadPhase(ScriptPhase.STARTUP);
+        LuaEventBus.INSTANCE.fire("item.registry");
+        LuaEventBus.INSTANCE.fire("block.registry");
+
+        // 5. Register the /atomicoffe reload command
+        ReloadCommand.register();
+
+        // 6. Wire Fabric events → LuaEventBus
+        registerFabricEvents();
+
+        LOGGER.info("[atomicoffe] Lua scripting engine ready.");
+    }
+
+    // -----------------------------------------------------------------------
+    // Fabric event → Lua bridge
+    // -----------------------------------------------------------------------
+
+    private void registerFabricEvents() {
+        // server.started
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            currentServer = server;
+            ScriptManager.INSTANCE.loadPhase(ScriptPhase.SERVER);
+            LuaEventBus.INSTANCE.fire("server.started");
+        });
+
+        // server.stopping
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            LuaEventBus.INSTANCE.fire("server.stopping");
+            currentServer = null;
+        });
+
+        // server tick → scheduler
+        ServerTickEvents.END_SERVER_TICK.register(SchedulerAPI::tickServer);
+
+        // player.logged_in
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            LuaTable ctx = PlayerEventContext.buildContext(handler.player);
+            LuaEventBus.INSTANCE.fire("player.logged_in", ctx);
+        });
+
+        // player.logged_out
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            LuaTable ctx = PlayerEventContext.buildContext(handler.player);
+            LuaEventBus.INSTANCE.fire("player.logged_out", ctx);
+        });
+
+        // player.break_block
+        PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
+            if (player instanceof ServerPlayerEntity sp) {
+                LuaTable ctx = BlockEventContext.buildContext(sp, state, pos);
+                LuaEventBus.INSTANCE.fire("player.break_block", ctx);
+            }
+        });
+
+        // player.respawn — fires after a player respawns (death or bed/anchor)
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            LuaTable ctx = PlayerEventContext.buildContext(newPlayer);
+            ctx.set("alive", LuaValue.valueOf(alive));
+            LuaEventBus.INSTANCE.fire("player.respawn", ctx);
+        });
+
+        // player.death — can be cancelled by returning false from Lua handler
+        // NOTE: We always allow death; scripts listen via onEvent("player.death")
+        ServerPlayerEvents.ALLOW_DEATH.register((player, damageSource, damageAmount) -> {
+            LuaTable ctx = PlayerEventContext.buildContext(player);
+            ctx.set("damage", LuaValue.valueOf(damageAmount));
+            ctx.set("source", LuaValue.valueOf(damageSource.getType().msgId()));
+            LuaEventBus.INSTANCE.fire("player.death", ctx);
+            return true; // always allow; scripts can use kick/teleport to intercept
+        });
+
+        // player.chat
+        ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
+            LuaTable ctx = PlayerEventContext.buildContext(sender);
+            ctx.set("message", LuaValue.valueOf(message.getContent().getString()));
+            LuaEventBus.INSTANCE.fire("player.chat", ctx);
+        });
+
+        // entity.spawned
+        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+            LuaTable ctx = EntityEventContext.buildContext(entity);
+            LuaEventBus.INSTANCE.fire("entity.spawned", ctx);
+        });
+
+        // entity.killed — fired when a living entity kills another entity
+        ServerEntityCombatEvents.AFTER_KILLED_OTHER_ENTITY.register((world, killer, killedEntity, damageSource) -> {
+            LuaTable ctx = new LuaTable();
+            ctx.rawset(LuaValue.valueOf("killer"), EntityEventContext.buildContext(killer));
+            ctx.rawset(LuaValue.valueOf("killed"), EntityEventContext.buildContext(killedEntity));
+            // If killer is a player, also expose player context
+            if (killer instanceof ServerPlayerEntity sp) {
+                LuaTable playerCtx = PlayerEventContext.buildContext(sp);
+                ctx.rawset(LuaValue.valueOf("player"), playerCtx.rawget(LuaValue.valueOf("player")));
+            }
+            LuaEventBus.INSTANCE.fire("entity.killed", ctx);
+        });
+
+        // item.used — fired when a player uses/right-clicks an item
+        UseItemCallback.EVENT.register((player, world, hand) -> {
+            if (player instanceof ServerPlayerEntity sp) {
+                LuaTable ctx = PlayerEventContext.buildContext(sp);
+                ctx.set(LuaValue.valueOf("hand"), LuaValue.valueOf(hand.name().toLowerCase()));
+                ctx.set(LuaValue.valueOf("item"), LuaValue.valueOf(
+                        net.minecraft.registry.Registries.ITEM.getId(
+                                sp.getStackInHand(hand).getItem()).toString()));
+                LuaEventBus.INSTANCE.fire("item.used", ctx);
+            }
+            return ActionResult.PASS;
+        });
+    }
+}
+
