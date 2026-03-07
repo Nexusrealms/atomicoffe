@@ -3,10 +3,12 @@
   "minVersion": "0.8",
   "package": "de.nexusrealms.atomicoffe.mixin",
   "compatibilityLevel": "JAVA_21",
+  "refmap": "atomicoffe.refmap.json",
   "mixins": [
     "RecipeManagerMixin"
   ],
   "client": [
+    "PackManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

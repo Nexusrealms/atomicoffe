@@ -98,14 +98,20 @@ public class ClientAPI {
                 }
 
                 String bindId  = idVal.tojstring();
+                // GLFW constants are named GLFW_KEY_G, GLFW_KEY_ESCAPE, etc.
+                // Accept bare letters ("G"), KEY_ prefix ("KEY_G"), or full ("GLFW_KEY_G").
                 String keyName = keyVal.tojstring().toUpperCase();
-                if (!keyName.startsWith("KEY_")) keyName = "KEY_" + keyName;
+                if (!keyName.startsWith("GLFW_KEY_")) {
+                    if (keyName.startsWith("KEY_")) keyName = "GLFW_" + keyName;
+                    else keyName = "GLFW_KEY_" + keyName;
+                }
 
                 int glfwKey;
                 try {
                     glfwKey = GLFW.class.getField(keyName).getInt(null);
                 } catch (NoSuchFieldException | IllegalAccessException ex) {
-                    LOGGER.warn("[Lua] client.registerKeybind: unknown key '{}'", keyVal.tojstring());
+                    LOGGER.warn("[Lua] client.registerKeybind: unknown key '{}' (tried GLFW field '{}')",
+                            keyVal.tojstring(), keyName);
                     return LuaValue.NIL;
                 }
 
@@ -156,11 +162,21 @@ public class ClientAPI {
                 if (mc.player == null) return LuaValue.NIL;
                 LuaTable p = new LuaTable();
                 p.set("name", LuaValue.valueOf(mc.player.getName().getString()));
+                // Flat x/y/z so scripts can do p.x, p.y, p.z directly
+                p.set("x", LuaValue.valueOf(mc.player.getX()));
+                p.set("y", LuaValue.valueOf(mc.player.getY()));
+                p.set("z", LuaValue.valueOf(mc.player.getZ()));
+                // Nested pos table for backward compatibility
                 LuaTable pos = new LuaTable();
                 pos.set("x", LuaValue.valueOf(mc.player.getX()));
                 pos.set("y", LuaValue.valueOf(mc.player.getY()));
                 pos.set("z", LuaValue.valueOf(mc.player.getZ()));
                 p.set("pos", pos);
+                // Held item identifier
+                net.minecraft.item.ItemStack held = mc.player.getMainHandStack();
+                String heldId = held.isEmpty() ? "minecraft:air"
+                        : net.minecraft.registry.Registries.ITEM.getId(held.getItem()).toString();
+                p.set("mainHandItem", LuaValue.valueOf(heldId));
                 return p;
             }
         });

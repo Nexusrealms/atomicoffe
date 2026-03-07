@@ -45,13 +45,37 @@ public class ScriptResourceLoader {
     // Setup (call during onInitialize / onInitializeClient)
     // -----------------------------------------------------------------------
 
+    /** Returns the root path for script assets: {@code <gameDir>/atomicoffe/assets/}. */
+    public static Path getAssetsRoot() { return ASSETS_ROOT; }
+
+    /** Returns the pack root (parent of assets/): {@code <gameDir>/atomicoffe/}. */
+    public static Path getPackRoot() { return ASSETS_ROOT.getParent(); }
+
     /** Creates the assets and data directories if they do not exist. */
     public static void ensureDirs() {
         ensureDir(ASSETS_ROOT);
         ensureDir(DATA_ROOT);
+        ensurePackMeta(ASSETS_ROOT.getParent()); // <gameDir>/atomicoffe/pack.mcmeta
         LOGGER.info("[resources] Script asset directories ready:");
         LOGGER.info("[resources]   assets → {}", ASSETS_ROOT);
         LOGGER.info("[resources]   data   → {}", DATA_ROOT);
+    }
+
+    /** Writes a {@code pack.mcmeta} at {@code packRoot} if absent. */
+    private static void ensurePackMeta(Path packRoot) {
+        Path meta = packRoot.resolve("pack.mcmeta");
+        if (java.nio.file.Files.exists(meta)) return;
+        try {
+            java.nio.file.Files.writeString(meta,
+                    "{\n" +
+                    "  \"pack\": {\n" +
+                    "    \"pack_format\": 34,\n" +
+                    "    \"description\": \"Atomicoffe Script Assets\"\n" +
+                    "  }\n" +
+                    "}\n");
+        } catch (java.io.IOException e) {
+            LOGGER.warn("[resources] Could not write pack.mcmeta: {}", e.getMessage());
+        }
     }
 
     // -----------------------------------------------------------------------

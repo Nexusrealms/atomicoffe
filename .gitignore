@@ -33,3 +33,9 @@ desktop.ini
 # ── Loom cache ───────────────────────────────────────────────────────────────
 .loom/
 loom-cache/
+
+# ── Runtime data (world/player saves, generated configs) ─────────────────────
+run/atomicoffe/playerdata/
+run/atomicoffe/config.json
+example_scripts/atomicoffe/playerdata/
+example_scripts/atomicoffe/config.json

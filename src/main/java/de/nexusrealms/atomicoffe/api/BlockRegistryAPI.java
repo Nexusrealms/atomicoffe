@@ -1,5 +1,6 @@
 package de.nexusrealms.atomicoffe.api;
 
+import de.nexusrealms.atomicoffe.resource.ScriptResourceLoader;
 import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.MapColor;
@@ -15,6 +16,10 @@ import org.luaj.vm2.LuaValue;
 import org.luaj.vm2.lib.TwoArgFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * Lets Lua scripts register new blocks during the STARTUP phase.
@@ -109,6 +114,7 @@ public class BlockRegistryAPI {
                     Registry.register(Registries.ITEM, id, new BlockItem(block, itemSettings));
 
                     LOGGER.info("[Lua] Registered block: {}", id);
+                    generateBlockAssets(id);
                 } catch (Exception e) {
                     LOGGER.error("[Lua] Failed to register block '{}': {}", idStr, e.getMessage(), e);
                 }
@@ -120,7 +126,72 @@ public class BlockRegistryAPI {
     }
 
     // -----------------------------------------------------------------------
-    // Helpers
+    // Asset generation helpers
+    // -----------------------------------------------------------------------
+
+    /**
+     * Writes default blockstate, block model, and item model JSON files under
+     * the script assets directory if they do not already exist.
+     * Pack authors can override these by replacing the generated files.
+     */
+    private static void generateBlockAssets(Identifier id) {
+        Path assets = ScriptResourceLoader.getAssetsRoot().resolve(id.getNamespace());
+        String ns   = id.getNamespace();
+        String name = id.getPath();
+
+        // blockstates/<name>.json
+        writeIfAbsent(assets.resolve("blockstates").resolve(name + ".json"),
+                """
+                {
+                  "variants": {
+                    "": { "model": "%s:block/%s" }
+                  }
+                }
+                """.formatted(ns, name));
+
+        // models/block/<name>.json
+        writeIfAbsent(assets.resolve("models").resolve("block").resolve(name + ".json"),
+                """
+                {
+                  "parent": "block/cube_all",
+                  "textures": {
+                    "all": "%s:block/%s"
+                  }
+                }
+                """.formatted(ns, name));
+
+        // models/item/<name>.json  (BlockItem — legacy path)
+        writeIfAbsent(assets.resolve("models").resolve("item").resolve(name + ".json"),
+                """
+                {
+                  "parent": "%s:block/%s"
+                }
+                """.formatted(ns, name));
+
+        // items/<name>.json  (MC 1.21.4+ Item Model Definition for BlockItem)
+        writeIfAbsent(assets.resolve("items").resolve(name + ".json"),
+                """
+                {
+                  "model": {
+                    "type": "minecraft:model",
+                    "model": "%s:block/%s"
+                  }
+                }
+                """.formatted(ns, name));
+    }
+
+    private static void writeIfAbsent(Path file, String content) {
+        if (Files.exists(file)) return;
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, content);
+        } catch (IOException e) {
+            LOGGER.warn("[Lua] Could not write default asset '{}': {}", file.getFileName(), e.getMessage());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Sound-group helpers
     // -----------------------------------------------------------------------
 
     private static BlockSoundGroup parseSoundGroup(String name) {

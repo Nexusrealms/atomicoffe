@@ -164,8 +164,11 @@ public class CommandAPI {
         LuaTable cmdCtx = new LuaTable();
 
         // Player context (nil when run from console / command block)
+        // buildContext returns an outer wrapper {player={...}}, so we unwrap the inner sub-table
+        // so that ctx.player.tell / ctx.player.name etc. work directly in command handlers.
         if (source.isExecutedByPlayer() && source.getEntity() instanceof ServerPlayerEntity player) {
-            cmdCtx.set("player", PlayerEventContext.buildContext(player));
+            LuaTable fullCtx = PlayerEventContext.buildContext(player);
+            cmdCtx.set("player", fullCtx.get("player"));
         } else {
             cmdCtx.set("player", LuaNil.NIL);
         }
