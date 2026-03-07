@@ -1,13 +1,14 @@
 -- server_scripts/02_recipes.lua
 -- Add and remove crafting recipes.
 
--- Craft 4 diamonds from a 2x2 of diamond blocks (shapeless)
-Recipes.addShapeless("atomicoffe:diamond_from_blocks", "minecraft:diamond 4", {
-    "minecraft:diamond_block",
+-- Uncraft a diamond block back into 9 diamonds (shapeless)
+Recipes.addShapeless("atomicoffe:diamond_from_block", "minecraft:diamond 9", {
     "minecraft:diamond_block",
 })
 
--- Craft a torch from a coal and a stick in a vertical pattern (shaped)
+-- Custom torch recipe: 1 coal + 1 stick = 8 torches
+-- Remove the vanilla torch recipe first so ours takes priority
+Recipes.remove({ id = "minecraft:torch" })
 Recipes.addShaped("atomicoffe:custom_torch", "minecraft:torch 8", {
     "C",
     "S",
@@ -15,8 +16,5 @@ Recipes.addShaped("atomicoffe:custom_torch", "minecraft:torch 8", {
     C = "minecraft:coal",
     S = "minecraft:stick",
 })
-
--- Remove the vanilla rabbit stew recipe (just as a test)
--- Recipes.remove({ id = "minecraft:rabbit_stew" })
 
 print("[atomicoffe] Custom recipes registered.")

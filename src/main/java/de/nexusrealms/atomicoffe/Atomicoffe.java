@@ -2,6 +2,7 @@ package de.nexusrealms.atomicoffe;
 
 import de.nexusrealms.atomicoffe.api.CommandAPI;
 import de.nexusrealms.atomicoffe.api.LootAPI;
+import de.nexusrealms.atomicoffe.api.RecipeAPI;
 import de.nexusrealms.atomicoffe.api.SchedulerAPI;
 import de.nexusrealms.atomicoffe.command.ReloadCommand;
 import de.nexusrealms.atomicoffe.event.BlockEventContext;
@@ -36,6 +37,12 @@ public class Atomicoffe implements ModInitializer {
 
     /** Reference to the running server; null when no server is active. */
     public static MinecraftServer currentServer = null;
+
+    /**
+     * Set to true after we trigger the one-shot resource reload on first startup
+     * so we don't enter an infinite reload loop.
+     */
+    private static boolean initialRecipeReloadDone = false;
 
     @Override
     public void onInitialize() {
@@ -74,6 +81,26 @@ public class Atomicoffe implements ModInitializer {
             currentServer = server;
             ScriptManager.INSTANCE.loadPhase(ScriptPhase.SERVER);
             LuaEventBus.INSTANCE.fire("server.started");
+
+            // On the very first startup, RecipeManagerMixin fires before server
+            // scripts have run, so pendingAdditions is empty at that point.
+            // Trigger a one-shot resource reload so apply() runs again now that
+            // scripts have had a chance to queue their recipes.
+            RecipeAPI recipeAPI = ScriptManager.INSTANCE.getRecipeAPI();
+            if (!initialRecipeReloadDone && recipeAPI.hasPending()) {
+                initialRecipeReloadDone = true;
+                LOGGER.info("[atomicoffe] Queued recipes detected on first startup — triggering resource reload to apply them.");
+                server.execute(() -> server.reloadResources(server.getDataPackManager().getEnabledIds()));
+            }
+        });
+
+        // end.data_pack_reload — re-run server scripts so recipes are re-queued
+        // for the NEXT reload cycle (apply() already ran before this event fires).
+        ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> {
+            if (success) {
+                LOGGER.info("[atomicoffe] Data pack reload complete — re-running server scripts to re-queue recipes.");
+                ScriptManager.INSTANCE.reload(ScriptPhase.SERVER);
+            }
         });
 
         // server.stopping

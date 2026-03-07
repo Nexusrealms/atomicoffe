@@ -74,6 +74,11 @@ public class RecipeAPI {
     // Public API for the mixin / event registration
     // -----------------------------------------------------------------------
 
+    /** Returns true if there are any queued additions or removals waiting to be applied. */
+    public boolean hasPending() {
+        return !pendingAdditions.isEmpty() || !pendingRemovals.isEmpty();
+    }
+
     /** Called by the mixin/event listener to drain and return additions. */
     public List<RecipeEntry<?>> drainAdditions() {
         List<RecipeEntry<?>> copy = new ArrayList<>(pendingAdditions);
