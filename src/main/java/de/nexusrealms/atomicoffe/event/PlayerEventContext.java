@@ -1,10 +1,12 @@
 package de.nexusrealms.atomicoffe.event;
 
+import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.packet.s2c.play.SubtitleS2CPacket;
 import net.minecraft.network.packet.s2c.play.TitleFadeS2CPacket;
 import net.minecraft.network.packet.s2c.play.TitleS2CPacket;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
@@ -176,10 +178,58 @@ public class PlayerEventContext {
             }
         });
 
+        // ── Status effects ────────────────────────────────────────────────────
+        // player.addEffect(effectId, durationTicks, amplifier)
+        // e.g. player.addEffect("minecraft:slowness", 200, 2)
+        t.set("addEffect", new VarArgFunction() {
+            @Override public Varargs invoke(Varargs args) {
+                String effectId = args.checkjstring(1);
+                int duration    = args.optint(2, 200);   // default 10 seconds
+                int amplifier   = args.optint(3, 0);     // 0 = level I
+                Identifier id   = Identifier.of(effectId);
+                Registries.STATUS_EFFECT.getEntry(id).ifPresent(entry ->
+                        player.addStatusEffect(new StatusEffectInstance(entry, duration, amplifier)));
+                return LuaValue.NIL;
+            }
+        });
+        // player.removeEffect(effectId)
+        t.set("removeEffect", new OneArgFunction() {
+            @Override public LuaValue call(LuaValue idVal) {
+                Identifier id = Identifier.of(idVal.checkjstring());
+                Registries.STATUS_EFFECT.getEntry(id).ifPresent(player::removeStatusEffect);
+                return LuaValue.NIL;
+            }
+        });
+        // player.getEffects() → table of {id, duration, amplifier}
+        t.set("getEffects", new ZeroArgFunction() {
+            @Override public LuaValue call() {
+                LuaTable list = new LuaTable();
+                int i = 1;
+                for (StatusEffectInstance eff : player.getStatusEffects()) {
+                    LuaTable entry = new LuaTable();
+                    String effId = eff.getEffectType().getKey()
+                            .map(k -> k.getValue().toString())
+                            .orElse("unknown");
+                    entry.set("id",        LuaValue.valueOf(effId));
+                    entry.set("duration",  LuaValue.valueOf(eff.getDuration()));
+                    entry.set("amplifier", LuaValue.valueOf(eff.getAmplifier()));
+                    list.set(i++, entry);
+                }
+                return list;
+            }
+        });
+
         // ── Messaging ────────────────────────────────────────────────────────
         t.set("tell", new OneArgFunction() {
             @Override public LuaValue call(LuaValue msg) {
                 player.sendMessage(Text.literal(msg.tojstring())); return LuaValue.NIL;
+            }
+        });
+        // player.sendActionBar(text)  — shows above the hotbar (no chat log)
+        t.set("sendActionBar", new OneArgFunction() {
+            @Override public LuaValue call(LuaValue msg) {
+                player.sendMessage(Text.literal(msg.tojstring()), true);
+                return LuaValue.NIL;
             }
         });
         t.set("sendTitle", new VarArgFunction() {

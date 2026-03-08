@@ -3,6 +3,7 @@ package de.nexusrealms.atomicoffe.api;
 import de.nexusrealms.atomicoffe.Atomicoffe;
 import de.nexusrealms.atomicoffe.script.LuaRuntime;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.SpawnReason;
 import net.minecraft.particle.ParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
@@ -17,32 +18,79 @@ import net.minecraft.world.World;
 import org.luaj.vm2.*;
 import org.luaj.vm2.lib.*;
 
+import java.util.function.Supplier;
+
 /**
  * Lua global {@code world} — server-side world interaction.
  *
- * <p>Requires an active server (available during SERVER phase events).
- *
+ * <p>All operations default to the overworld.  Use {@code world.inDimension(id)}
+ * to get an equivalent table targeting any loaded dimension:
  * <pre>
  *   world.setBlock(x, y, z, "minecraft:stone")
- *   world.getBlock(x, y, z) → "minecraft:stone"
+ *   world.getBlock(x, y, z)  -- "minecraft:stone"
  *   world.spawnEntity("minecraft:creeper", x, y, z)
  *   world.spawnParticle("minecraft:flame", x, y, z, count)
- *   world.getTime()           → long
- *   world.getTimeOfDay()      → int  (0-23999)
+ *   world.getTime()           -- long
+ *   world.getTimeOfDay()      -- int  (0-23999)
  *   world.setTimeOfDay(ticks)
- *   world.getDimension()      → "minecraft:overworld" | ...
+ *   world.getDimension()      -- "minecraft:overworld" | ...
+ *   world.getDimensions()     -- table of all loaded dimension ids
+ *   world.inDimension("minecraft:the_nether").setBlock(x, y, z, "minecraft:netherrack")
  * </pre>
  */
 public class WorldAPI {
 
     public static void inject(LuaRuntime runtime) {
+        // Build the default (overworld-scoped) table
+        LuaTable world = buildTable(WorldAPI::getOverworld);
+
+        // world.getDimensions() -- table of all loaded dimension ids
+        world.set("getDimensions", new ZeroArgFunction() {
+            @Override
+            public LuaValue call() {
+                MinecraftServer srv = Atomicoffe.currentServer;
+                if (srv == null) return new LuaTable();
+                LuaTable list = new LuaTable();
+                int i = 1;
+                for (ServerWorld w : srv.getWorlds()) {
+                    list.set(i++, LuaValue.valueOf(w.getRegistryKey().getValue().toString()));
+                }
+                return list;
+            }
+        });
+
+        // world.inDimension(dimId) -- returns a world table scoped to that dimension
+        world.set("inDimension", new OneArgFunction() {
+            @Override
+            public LuaValue call(LuaValue dimId) {
+                String id = dimId.checkjstring();
+                Supplier<ServerWorld> worldFn = () -> {
+                    MinecraftServer srv = Atomicoffe.currentServer;
+                    if (srv == null) return null;
+                    for (ServerWorld w : srv.getWorlds()) {
+                        if (w.getRegistryKey().getValue().toString().equals(id)) return w;
+                    }
+                    return null;
+                };
+                return buildTable(worldFn);
+            }
+        });
+
+        runtime.setGlobal("world", world);
+    }
+
+    // -----------------------------------------------------------------------
+    // Table factory — produces the full world API table for the given world supplier
+    // -----------------------------------------------------------------------
+
+    private static LuaTable buildTable(Supplier<ServerWorld> worldFn) {
         LuaTable world = new LuaTable();
 
         // world.setBlock(x, y, z, blockId)
         world.set("setBlock", new VarArgFunction() {
             @Override
             public Varargs invoke(Varargs args) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 int x = args.checkint(1), y = args.checkint(2), z = args.checkint(3);
                 String id = args.checkjstring(4);
@@ -52,11 +100,11 @@ public class WorldAPI {
             }
         });
 
-        // world.getBlock(x, y, z) → string
+        // world.getBlock(x, y, z) -- string
         world.set("getBlock", new ThreeArgFunction() {
             @Override
             public LuaValue call(LuaValue x, LuaValue y, LuaValue z) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 BlockPos pos = new BlockPos(x.checkint(), y.checkint(), z.checkint());
                 Identifier id = Registries.BLOCK.getId(sw.getBlockState(pos).getBlock());
@@ -68,12 +116,12 @@ public class WorldAPI {
         world.set("spawnEntity", new VarArgFunction() {
             @Override
             public Varargs invoke(Varargs args) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 Identifier entityId = Identifier.of(args.checkjstring(1));
                 double x = args.checkdouble(2), y = args.checkdouble(3), z = args.checkdouble(4);
                 EntityType<?> type = Registries.ENTITY_TYPE.get(entityId);
-                net.minecraft.entity.Entity entity = type.create(sw, net.minecraft.entity.SpawnReason.COMMAND);
+                net.minecraft.entity.Entity entity = type.create(sw, SpawnReason.COMMAND);
                 if (entity != null) {
                     entity.setPosition(x, y, z);
                     sw.spawnEntity(entity);
@@ -86,7 +134,7 @@ public class WorldAPI {
         world.set("spawnParticle", new VarArgFunction() {
             @Override
             public Varargs invoke(Varargs args) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 String particleId = args.checkjstring(1);
                 double x = args.checkdouble(2), y = args.checkdouble(3), z = args.checkdouble(4);
@@ -99,21 +147,21 @@ public class WorldAPI {
             }
         });
 
-        // world.getTime() → total world time (long as int in Lua)
+        // world.getTime() -- total world time (long as int in Lua)
         world.set("getTime", new ZeroArgFunction() {
             @Override
             public LuaValue call() {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaInteger.valueOf(0);
                 return LuaInteger.valueOf((int)(sw.getTime() & 0x7FFFFFFFL));
             }
         });
 
-        // world.getTimeOfDay() → 0..23999
+        // world.getTimeOfDay() -- 0..23999
         world.set("getTimeOfDay", new ZeroArgFunction() {
             @Override
             public LuaValue call() {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaInteger.valueOf(0);
                 return LuaInteger.valueOf((int)(sw.getTimeOfDay() % 24000L));
             }
@@ -123,27 +171,27 @@ public class WorldAPI {
         world.set("setTimeOfDay", new OneArgFunction() {
             @Override
             public LuaValue call(LuaValue ticks) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw != null) sw.setTimeOfDay(ticks.checklong());
                 return LuaNil.NIL;
             }
         });
 
-        // world.getDimension() → "minecraft:overworld"
+        // world.getDimension() -- "minecraft:overworld"
         world.set("getDimension", new ZeroArgFunction() {
             @Override
             public LuaValue call() {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 return LuaString.valueOf(sw.getRegistryKey().getValue().toString());
             }
         });
 
-        // world.isRaining() → boolean
+        // world.isRaining() -- boolean
         world.set("isRaining", new ZeroArgFunction() {
             @Override
             public LuaValue call() {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaBoolean.FALSE;
                 return LuaBoolean.valueOf(sw.isRaining());
             }
@@ -152,7 +200,7 @@ public class WorldAPI {
         // world.playSound(soundId, x, y, z [, volume [, pitch]])
         world.set("playSound", new VarArgFunction() {
             @Override public Varargs invoke(Varargs args) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 String id     = args.checkjstring(1);
                 double x      = args.checkdouble(2);
@@ -170,7 +218,7 @@ public class WorldAPI {
         // world.explode(x, y, z, power [, createFire])
         world.set("explode", new VarArgFunction() {
             @Override public Varargs invoke(Varargs args) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 double  x     = args.checkdouble(1);
                 double  y     = args.checkdouble(2);
@@ -183,10 +231,10 @@ public class WorldAPI {
             }
         });
 
-        // world.fill(x1, y1, z1, x2, y2, z2, blockId)  — max 64 000 blocks
+        // world.fill(x1, y1, z1, x2, y2, z2, blockId)  -- max 64 000 blocks
         world.set("fill", new VarArgFunction() {
             @Override public Varargs invoke(Varargs args) {
-                ServerWorld sw = getOverworld();
+                ServerWorld sw = worldFn.get();
                 if (sw == null) return LuaNil.NIL;
                 int x1 = args.checkint(1), y1 = args.checkint(2), z1 = args.checkint(3);
                 int x2 = args.checkint(4), y2 = args.checkint(5), z2 = args.checkint(6);
@@ -210,7 +258,7 @@ public class WorldAPI {
             }
         });
 
-        runtime.setGlobal("world", world);
+        return world;
     }
 
     // -----------------------------------------------------------------------
@@ -225,13 +273,11 @@ public class WorldAPI {
     /** Resolves a particle ID string to its {@link ParticleEffect} from the registry. */
     private static ParticleEffect resolveParticle(String id) {
         try {
-            // Attempt to look up via the particle type registry
             Identifier particleId = Identifier.of(id);
             net.minecraft.particle.ParticleType<?> type = Registries.PARTICLE_TYPE.get(particleId);
             if (type instanceof ParticleEffect effect) {
                 return effect;
             }
-            // Fallback to flame
             return ParticleTypes.FLAME;
         } catch (Exception e) {
             return ParticleTypes.FLAME;

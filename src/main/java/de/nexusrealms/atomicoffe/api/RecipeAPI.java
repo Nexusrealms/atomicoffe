@@ -3,12 +3,8 @@ package de.nexusrealms.atomicoffe.api;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.recipe.Ingredient;
-import net.minecraft.recipe.RawShapedRecipe;
-import net.minecraft.recipe.Recipe;
-import net.minecraft.recipe.RecipeEntry;
-import net.minecraft.recipe.ShapedRecipe;
-import net.minecraft.recipe.ShapelessRecipe;
+import net.minecraft.recipe.*;
+import net.minecraft.recipe.book.CookingRecipeCategory;
 import net.minecraft.recipe.book.CraftingRecipeCategory;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKey;
@@ -219,6 +215,73 @@ public class RecipeAPI {
             }
         });
 
+        // ── Cooking recipes ─────────────────────────────────────────────────
+        // e.addSmelting(id, output, input [, experience [, cookTime]])
+        t.set("addSmelting", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return buildCookingRecipe(args, "smelting");
+            }
+        });
+
+        // e.addBlasting(id, output, input [, experience [, cookTime]])
+        t.set("addBlasting", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return buildCookingRecipe(args, "blasting");
+            }
+        });
+
+        // e.addSmoking(id, output, input [, experience [, cookTime]])
+        t.set("addSmoking", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return buildCookingRecipe(args, "smoking");
+            }
+        });
+
+        // e.addCampfire(id, output, input [, experience [, cookTime]])
+        t.set("addCampfire", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return buildCookingRecipe(args, "campfire");
+            }
+        });
+
+        // e.addStonecutting(id, output, input [, count])
+        t.set("addStonecutting", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                try {
+                    String id        = args.checkjstring(1);
+                    String outputStr = args.checkjstring(2);
+                    String inputStr  = args.checkjstring(3);
+                    int    count     = args.optint(4, 1);
+
+                    Identifier inputId = Identifier.tryParse(inputStr);
+                    if (inputId == null) { LOGGER.warn("[Lua] addStonecutting: bad input id '{}'", inputStr); return LuaValue.NIL; }
+                    Item inputItem = Registries.ITEM.get(inputId);
+                    if (inputItem == Items.AIR)  { LOGGER.warn("[Lua] addStonecutting: unknown input '{}'", inputStr); return LuaValue.NIL; }
+
+                    // Allow output with or without explicit count
+                    String fullOutput = outputStr.contains(" ") ? outputStr : (outputStr + " " + count);
+                    ItemStack result  = parseItemStack(fullOutput);
+                    if (result == null || result.isEmpty()) { LOGGER.warn("[Lua] addStonecutting: unknown output '{}'", outputStr); return LuaValue.NIL; }
+
+                    StonecuttingRecipe recipe = new StonecuttingRecipe("", Ingredient.ofItems(inputItem), result);
+                    Identifier recipeId = Identifier.tryParse(id);
+                    if (recipeId != null) {
+                        RegistryKey<Recipe<?>> key = RegistryKey.of(RECIPE_ROOT, recipeId);
+                        pendingAdditions.add(new RecipeEntry<>(key, recipe));
+                        LOGGER.info("[Lua] Queued stonecutting recipe: {}", id);
+                    }
+                } catch (Exception e) {
+                    LOGGER.error("[Lua] addStonecutting error: {}", e.getMessage(), e);
+                }
+                return LuaValue.NIL;
+            }
+        });
+
         // e.remove({id=..., output=...})
         t.set("remove", new OneArgFunction() {
             @Override
@@ -242,6 +305,60 @@ public class RecipeAPI {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    // -----------------------------------------------------------------------
+    // Cooking recipe helper
+    // -----------------------------------------------------------------------
+
+    /**
+     * Shared builder for all four furnace-style cooking recipes.
+     *
+     * @param args Lua varargs: id, output, input [, experience [, cookTime]]
+     * @param type one of "smelting" | "blasting" | "smoking" | "campfire"
+     */
+    private LuaValue buildCookingRecipe(org.luaj.vm2.Varargs args, String type) {
+        try {
+            String id        = args.checkjstring(1);
+            String outputStr = args.checkjstring(2);
+            String inputStr  = args.checkjstring(3);
+            float  exp       = (float) args.optdouble(4, 0.1);
+            int    cookTime  = args.optint(5, defaultCookTime(type));
+
+            Identifier inputId = Identifier.tryParse(inputStr);
+            if (inputId == null) { LOGGER.warn("[Lua] {}: bad input id '{}'", type, inputStr); return LuaValue.NIL; }
+            Item inputItem = Registries.ITEM.get(inputId);
+            if (inputItem == Items.AIR) { LOGGER.warn("[Lua] {}: unknown input '{}'", type, inputStr); return LuaValue.NIL; }
+
+            ItemStack result = parseItemStack(outputStr);
+            if (result == null || result.isEmpty()) { LOGGER.warn("[Lua] {}: unknown output '{}'", type, outputStr); return LuaValue.NIL; }
+
+            Ingredient ingredient = Ingredient.ofItems(inputItem);
+            Recipe<?> recipe = switch (type) {
+                case "blasting" -> new BlastingRecipe("", CookingRecipeCategory.MISC, ingredient, result, exp, cookTime);
+                case "smoking"  -> new SmokingRecipe("", CookingRecipeCategory.MISC, ingredient, result, exp, cookTime);
+                case "campfire" -> new CampfireCookingRecipe("", CookingRecipeCategory.MISC, ingredient, result, exp, cookTime);
+                default         -> new SmeltingRecipe("", CookingRecipeCategory.MISC, ingredient, result, exp, cookTime);
+            };
+
+            Identifier recipeId = Identifier.tryParse(id);
+            if (recipeId != null) {
+                RegistryKey<Recipe<?>> key = RegistryKey.of(RECIPE_ROOT, recipeId);
+                pendingAdditions.add(new RecipeEntry<>(key, recipe));
+                LOGGER.info("[Lua] Queued {} recipe: {}", type, id);
+            }
+        } catch (Exception e) {
+            LOGGER.error("[Lua] {} error: {}", type, e.getMessage(), e);
+        }
+        return LuaValue.NIL;
+    }
+
+    private static int defaultCookTime(String type) {
+        return switch (type) {
+            case "blasting", "smoking" -> 100; // 2× faster than smelting
+            case "campfire" -> 600;
+            default -> 200; // smelting
+        };
+    }
 
     /**
      * Parse a string like {@code "minecraft:diamond 4"} or {@code "minecraft:diamond"}

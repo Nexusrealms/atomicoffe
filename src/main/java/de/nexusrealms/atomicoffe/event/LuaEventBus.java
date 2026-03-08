@@ -73,6 +73,35 @@ public class LuaEventBus {
         fire(eventId, new LuaTable());
     }
 
+    /**
+     * Fire a cancellable event. Returns {@code true} if every handler allows the
+     * action (none returned an explicit {@code false}), or {@code false} if any
+     * handler cancelled it by returning {@code false}.
+     *
+     * <p>A handler that returns {@code nil} or nothing is treated as "allow".
+     *
+     * @param eventId the event identifier
+     * @param context a LuaTable containing event-specific data
+     * @return {@code true} if the event should proceed; {@code false} if cancelled
+     */
+    public boolean fireCancellable(String eventId, LuaTable context) {
+        List<LuaFunction> callbacks = listeners.get(eventId);
+        if (callbacks == null || callbacks.isEmpty()) return true;
+
+        LuaValue arg = context != null ? context : LuaValue.NIL;
+        for (LuaFunction fn : callbacks) {
+            try {
+                LuaValue result = fn.call(arg);
+                if (result.isboolean() && !result.toboolean()) {
+                    return false; // explicitly cancelled
+                }
+            } catch (Exception e) {
+                LOGGER.error("[Lua] Error in '{}' callback: {}", eventId, e.getMessage(), e);
+            }
+        }
+        return true; // allowed
+    }
+
     // -----------------------------------------------------------------------
     // Lifecycle
     // -----------------------------------------------------------------------

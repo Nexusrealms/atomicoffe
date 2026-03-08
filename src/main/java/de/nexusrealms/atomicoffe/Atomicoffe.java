@@ -2,9 +2,14 @@ package de.nexusrealms.atomicoffe;
 
 import de.nexusrealms.atomicoffe.api.CommandAPI;
 import de.nexusrealms.atomicoffe.api.LootAPI;
+import de.nexusrealms.atomicoffe.api.NetworkAPI;
 import de.nexusrealms.atomicoffe.api.RecipeAPI;
 import de.nexusrealms.atomicoffe.api.SchedulerAPI;
 import de.nexusrealms.atomicoffe.command.ReloadCommand;
+import de.nexusrealms.atomicoffe.network.LuaC2SPayload;
+import de.nexusrealms.atomicoffe.network.LuaS2CPayload;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import de.nexusrealms.atomicoffe.event.BlockEventContext;
 import de.nexusrealms.atomicoffe.event.EntityEventContext;
 import de.nexusrealms.atomicoffe.event.LuaEventBus;
@@ -14,16 +19,21 @@ import de.nexusrealms.atomicoffe.script.ScriptManager;
 import de.nexusrealms.atomicoffe.script.ScriptPhase;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityCombatEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.ActionResult;
 import org.luaj.vm2.LuaTable;
 import org.luaj.vm2.LuaValue;
@@ -57,15 +67,21 @@ public class Atomicoffe implements ModInitializer {
         // 3. Register the Brigadier command callback
         CommandAPI.registerCommandCallback();
 
-        // 4. Load startup scripts
+        // 4. Register custom networking payload types (must happen before any packet is sent)
+        NetworkAPI.registerPayloadTypes();
+
+        // 5. Load startup scripts
         ScriptManager.INSTANCE.loadPhase(ScriptPhase.STARTUP);
         LuaEventBus.INSTANCE.fire("item.registry");
         LuaEventBus.INSTANCE.fire("block.registry");
+        LuaEventBus.INSTANCE.fire("fluid.registry");
+        LuaEventBus.INSTANCE.fire("mob_effect.registry");
+        LuaEventBus.INSTANCE.fire("creative_tab.registry");
 
-        // 5. Register the /atomicoffe reload command
+        // 6. Register the /atomicoffe reload command
         ReloadCommand.register();
 
-        // 6. Wire Fabric events → LuaEventBus
+        // 7. Wire Fabric events → LuaEventBus
         registerFabricEvents();
 
         LOGGER.info("[atomicoffe] Lua scripting engine ready.");
@@ -186,6 +202,79 @@ public class Atomicoffe implements ModInitializer {
                 LuaEventBus.INSTANCE.fire("item.used", ctx);
             }
             return ActionResult.PASS;
+        });
+
+        // block.right_clicked — fired when a player right-clicks a block face
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            if (player instanceof ServerPlayerEntity sp) {
+                LuaTable ctx = BlockEventContext.buildContext(
+                        sp, world.getBlockState(hitResult.getBlockPos()), hitResult.getBlockPos());
+                ctx.set("hand", LuaValue.valueOf(hand.name().toLowerCase()));
+                LuaEventBus.INSTANCE.fire("block.right_clicked", ctx);
+            }
+            return ActionResult.PASS;
+        });
+
+        // block.left_clicked — fired when a player attacks (left-clicks) a block
+        AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
+            if (player instanceof ServerPlayerEntity sp) {
+                LuaTable ctx = BlockEventContext.buildContext(
+                        sp, world.getBlockState(pos), pos);
+                ctx.set("hand",      LuaValue.valueOf(hand.name().toLowerCase()));
+                ctx.set("direction", LuaValue.valueOf(direction.name().toLowerCase()));
+                LuaEventBus.INSTANCE.fire("block.left_clicked", ctx);
+            }
+            return ActionResult.PASS;
+        });
+
+        // entity.hurt — cancellable via returning false from Lua handler
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            LuaTable ctx = EntityEventContext.buildContext(entity);
+            ctx.set("damage", LuaValue.valueOf(amount));
+            ctx.set("source", LuaValue.valueOf(source.getType().msgId()));
+            return LuaEventBus.INSTANCE.fireCancellable("entity.hurt", ctx);
+        });
+
+        // entity.death — cancellable via returning false from Lua handler
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            LuaTable ctx = EntityEventContext.buildContext(entity);
+            ctx.set("damage", LuaValue.valueOf(amount));
+            ctx.set("source", LuaValue.valueOf(source.getType().msgId()));
+            return LuaEventBus.INSTANCE.fireCancellable("entity.death", ctx);
+        });
+
+        // level.loaded / level.unloaded — fires for every dimension
+        ServerWorldEvents.LOAD.register((server, world) -> {
+            LuaTable ctx = new LuaTable();
+            ctx.set("dimension", LuaValue.valueOf(world.getRegistryKey().getValue().toString()));
+            LuaEventBus.INSTANCE.fire("level.loaded", ctx);
+        });
+        ServerWorldEvents.UNLOAD.register((server, world) -> {
+            LuaTable ctx = new LuaTable();
+            ctx.set("dimension", LuaValue.valueOf(world.getRegistryKey().getValue().toString()));
+            LuaEventBus.INSTANCE.fire("level.unloaded", ctx);
+        });
+
+        // server.tick — fires once at the end of every server tick
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            LuaEventBus.INSTANCE.fire("server.tick");
+        });
+
+        // level.tick — fires once per world (dimension) per tick
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            for (ServerWorld w : server.getWorlds()) {
+                LuaTable ctx = new LuaTable();
+                ctx.set("dimension", LuaValue.valueOf(w.getRegistryKey().getValue().toString()));
+                LuaEventBus.INSTANCE.fire("level.tick", ctx);
+            }
+        });
+
+        // player.tick — fires for each online player every tick
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+                LuaTable ctx = PlayerEventContext.buildContext(p);
+                LuaEventBus.INSTANCE.fire("player.tick", ctx);
+            }
         });
     }
 }

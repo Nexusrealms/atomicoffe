@@ -171,14 +171,23 @@ public class ScriptManager {
                 // Item and block registration APIs (only useful during mod init)
                 runtime.setGlobal("ItemRegistry", ItemRegistryAPI.buildLuaTable());
                 runtime.setGlobal("BlockRegistry", BlockRegistryAPI.buildLuaTable());
+                // Fluid, mob-effect, and creative-tab registration (STARTUP only)
+                runtime.setGlobal("FluidRegistry",     FluidRegistryAPI.buildLuaTable());
+                runtime.setGlobal("MobEffectRegistry", MobEffectRegistryAPI.buildLuaTable());
+                CreativeTabAPI.inject(runtime);
                 // Recipe API is also available at startup so scripts can pre-queue recipes
                 runtime.setGlobal("Recipes", recipeAPI.buildLuaTable());
+                // Tag manipulation — writes JSON files to atomicoffe/data/ for next reload
+                TagAPI.inject(runtime);
                 // Custom command registration (queued and registered later via Brigadier)
                 CommandAPI.inject(runtime);
             }
             case SERVER -> {
                 // Full recipe API for server scripts
                 runtime.setGlobal("Recipes", recipeAPI.buildLuaTable());
+                // Server-side networking: send packets to clients, listen for client packets
+                NetworkAPI.clearListeners();
+                NetworkAPI.inject(runtime);
                 // World interaction (requires running server — safe here)
                 WorldAPI.inject(runtime);
                 // Loot table convenience helpers
