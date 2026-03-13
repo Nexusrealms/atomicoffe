@@ -31,6 +31,11 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.projectile.ProjectileEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.DamageTypeTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -132,12 +137,16 @@ public class Atomicoffe implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             LuaTable ctx = PlayerEventContext.buildContext(handler.player);
             LuaEventBus.INSTANCE.fire("player.logged_in", ctx);
+            // KubeJS-style alias used by example scripts.
+            LuaEventBus.INSTANCE.fire("player.joined", ctx);
         });
 
         // player.logged_out
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             LuaTable ctx = PlayerEventContext.buildContext(handler.player);
             LuaEventBus.INSTANCE.fire("player.logged_out", ctx);
+            // KubeJS-style alias used by example scripts.
+            LuaEventBus.INSTANCE.fire("player.left", ctx);
         });
 
         // player.break_block
@@ -196,10 +205,16 @@ public class Atomicoffe implements ModInitializer {
             if (player instanceof ServerPlayerEntity sp) {
                 LuaTable ctx = PlayerEventContext.buildContext(sp);
                 ctx.set(LuaValue.valueOf("hand"), LuaValue.valueOf(hand.name().toLowerCase()));
+                ctx.set("sneaking", LuaValue.valueOf(sp.isSneaking()));
                 ctx.set(LuaValue.valueOf("item"), LuaValue.valueOf(
-                        net.minecraft.registry.Registries.ITEM.getId(
-                                sp.getStackInHand(hand).getItem()).toString()));
-                LuaEventBus.INSTANCE.fire("item.used", ctx);
+                        Registries.ITEM.getId(sp.getStackInHand(hand).getItem()).toString()));
+                ctx.set("itemStack", buildItemStackContext(sp.getStackInHand(hand)));
+
+                boolean allow = LuaEventBus.INSTANCE.fireCancellable("item.used", ctx);
+                if (allow && sp.isSneaking()) {
+                    allow = LuaEventBus.INSTANCE.fireCancellable("item.sneak_used", ctx);
+                }
+                if (!allow) return ActionResult.FAIL;
             }
             return ActionResult.PASS;
         });
@@ -210,7 +225,21 @@ public class Atomicoffe implements ModInitializer {
                 LuaTable ctx = BlockEventContext.buildContext(
                         sp, world.getBlockState(hitResult.getBlockPos()), hitResult.getBlockPos());
                 ctx.set("hand", LuaValue.valueOf(hand.name().toLowerCase()));
-                LuaEventBus.INSTANCE.fire("block.right_clicked", ctx);
+                ctx.set("face", LuaValue.valueOf(hitResult.getSide().name().toLowerCase()));
+                ctx.set("sneaking", LuaValue.valueOf(sp.isSneaking()));
+                ctx.set("item", LuaValue.valueOf(Registries.ITEM.getId(sp.getStackInHand(hand).getItem()).toString()));
+                ctx.set("itemStack", buildItemStackContext(sp.getStackInHand(hand)));
+                ctx.set("hitPos", buildVec3Context(hitResult.getPos().x, hitResult.getPos().y, hitResult.getPos().z));
+
+                // Main cancellable right-click hook.
+                boolean allow = LuaEventBus.INSTANCE.fireCancellable("block.right_clicked", ctx);
+                if (allow) {
+                    // Sneak-specific variant, useful for alternate interaction logic.
+                    if (sp.isSneaking()) {
+                        allow = LuaEventBus.INSTANCE.fireCancellable("block.sneak_right_clicked", ctx);
+                    }
+                }
+                if (!allow) return ActionResult.FAIL;
             }
             return ActionResult.PASS;
         });
@@ -221,8 +250,17 @@ public class Atomicoffe implements ModInitializer {
                 LuaTable ctx = BlockEventContext.buildContext(
                         sp, world.getBlockState(pos), pos);
                 ctx.set("hand",      LuaValue.valueOf(hand.name().toLowerCase()));
-                ctx.set("direction", LuaValue.valueOf(direction.name().toLowerCase()));
-                LuaEventBus.INSTANCE.fire("block.left_clicked", ctx);
+                ctx.set("face",      LuaValue.valueOf(direction.name().toLowerCase()));
+                ctx.set("direction", LuaValue.valueOf(direction.name().toLowerCase())); // legacy alias
+                ctx.set("sneaking",  LuaValue.valueOf(sp.isSneaking()));
+                ctx.set("item", LuaValue.valueOf(Registries.ITEM.getId(sp.getStackInHand(hand).getItem()).toString()));
+                ctx.set("itemStack", buildItemStackContext(sp.getStackInHand(hand)));
+
+                boolean allow = LuaEventBus.INSTANCE.fireCancellable("block.left_clicked", ctx);
+                if (allow && sp.isSneaking()) {
+                    allow = LuaEventBus.INSTANCE.fireCancellable("block.sneak_left_clicked", ctx);
+                }
+                if (!allow) return ActionResult.FAIL;
             }
             return ActionResult.PASS;
         });
@@ -232,6 +270,23 @@ public class Atomicoffe implements ModInitializer {
             LuaTable ctx = EntityEventContext.buildContext(entity);
             ctx.set("damage", LuaValue.valueOf(amount));
             ctx.set("source", LuaValue.valueOf(source.getType().msgId()));
+            Entity direct = source.getSource();
+            ctx.set("projectile", LuaValue.valueOf(direct instanceof ProjectileEntity));
+            ctx.set("isExplosion", LuaValue.valueOf(source.isIn(DamageTypeTags.IS_EXPLOSION)));
+            ctx.set("isFire", LuaValue.valueOf(source.isIn(DamageTypeTags.IS_FIRE)));
+            ctx.set("isProjectile", LuaValue.valueOf(source.isIn(DamageTypeTags.IS_PROJECTILE)));
+            if (direct != null) {
+                LuaTable directCtx = EntityEventContext.buildContext(direct);
+                ctx.rawset(LuaValue.valueOf("directSource"), directCtx.rawget(LuaValue.valueOf("entity")));
+            }
+            if (source.getAttacker() instanceof ServerPlayerEntity sp) {
+                LuaTable playerCtx = PlayerEventContext.buildContext(sp);
+                // Expose attacker as a player table for scripts that expect player methods.
+                ctx.rawset(LuaValue.valueOf("attacker"), playerCtx.rawget(LuaValue.valueOf("player")));
+            } else if (source.getAttacker() != null) {
+                LuaTable attackerCtx = EntityEventContext.buildContext(source.getAttacker());
+                ctx.rawset(LuaValue.valueOf("attacker"), attackerCtx.rawget(LuaValue.valueOf("entity")));
+            }
             return LuaEventBus.INSTANCE.fireCancellable("entity.hurt", ctx);
         });
 
@@ -240,6 +295,22 @@ public class Atomicoffe implements ModInitializer {
             LuaTable ctx = EntityEventContext.buildContext(entity);
             ctx.set("damage", LuaValue.valueOf(amount));
             ctx.set("source", LuaValue.valueOf(source.getType().msgId()));
+            Entity direct = source.getSource();
+            ctx.set("projectile", LuaValue.valueOf(direct instanceof ProjectileEntity));
+            ctx.set("isExplosion", LuaValue.valueOf(source.isIn(DamageTypeTags.IS_EXPLOSION)));
+            ctx.set("isFire", LuaValue.valueOf(source.isIn(DamageTypeTags.IS_FIRE)));
+            ctx.set("isProjectile", LuaValue.valueOf(source.isIn(DamageTypeTags.IS_PROJECTILE)));
+            if (direct != null) {
+                LuaTable directCtx = EntityEventContext.buildContext(direct);
+                ctx.rawset(LuaValue.valueOf("directSource"), directCtx.rawget(LuaValue.valueOf("entity")));
+            }
+            if (source.getAttacker() instanceof ServerPlayerEntity sp) {
+                LuaTable playerCtx = PlayerEventContext.buildContext(sp);
+                ctx.rawset(LuaValue.valueOf("attacker"), playerCtx.rawget(LuaValue.valueOf("player")));
+            } else if (source.getAttacker() != null) {
+                LuaTable attackerCtx = EntityEventContext.buildContext(source.getAttacker());
+                ctx.rawset(LuaValue.valueOf("attacker"), attackerCtx.rawget(LuaValue.valueOf("entity")));
+            }
             return LuaEventBus.INSTANCE.fireCancellable("entity.death", ctx);
         });
 
@@ -276,6 +347,23 @@ public class Atomicoffe implements ModInitializer {
                 LuaEventBus.INSTANCE.fire("player.tick", ctx);
             }
         });
+    }
+
+    private static LuaTable buildVec3Context(double x, double y, double z) {
+        LuaTable t = new LuaTable();
+        t.set("x", LuaValue.valueOf(x));
+        t.set("y", LuaValue.valueOf(y));
+        t.set("z", LuaValue.valueOf(z));
+        return t;
+    }
+
+    private static LuaTable buildItemStackContext(ItemStack stack) {
+        LuaTable t = new LuaTable();
+        String id = stack.isEmpty() ? "minecraft:air" : Registries.ITEM.getId(stack.getItem()).toString();
+        t.set("id", LuaValue.valueOf(id));
+        t.set("count", LuaValue.valueOf(stack.getCount()));
+        t.set("empty", LuaValue.valueOf(stack.isEmpty()));
+        return t;
     }
 }
 

@@ -3,6 +3,8 @@ plugins {
     id 'maven-publish'
 }
 
+import org.gradle.authentication.http.BasicAuthentication
+
 version = project.mod_version
 group = project.maven_group
 
@@ -88,11 +90,33 @@ publishing {
         }
     }
 
-    // See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
+    def gitlabMavenUrl = (project.findProperty("gitlabMavenUrl")
+            ?: System.getenv("GITLAB_MAVEN_URL")
+            ?: ((System.getenv("CI_API_V4_URL") != null && System.getenv("CI_PROJECT_ID") != null)
+                ? "${System.getenv("CI_API_V4_URL")}/projects/${System.getenv("CI_PROJECT_ID")}/packages/maven"
+                : null))
+
+    def gitlabMavenUsername = (project.findProperty("gitlabMavenUsername")
+            ?: System.getenv("GITLAB_MAVEN_USERNAME")
+            ?: "gitlab-ci-token")
+
+    def gitlabMavenToken = (project.findProperty("gitlabMavenToken")
+            ?: System.getenv("GITLAB_MAVEN_TOKEN")
+            ?: System.getenv("CI_JOB_TOKEN"))
+
     repositories {
-        // Add repositories to publish to here.
-        // Notice: This block does NOT have the same function as the block in the top level.
-        // The repositories here will be used for publishing your artifact, not for
-        // retrieving dependencies.
+        if (gitlabMavenUrl != null && gitlabMavenToken != null) {
+            maven {
+                name = "GitLab"
+                url = uri(gitlabMavenUrl)
+                credentials {
+                    username = gitlabMavenUsername
+                    password = gitlabMavenToken
+                }
+                authentication {
+                    basic(BasicAuthentication)
+                }
+            }
+        }
     }
 }

@@ -48,7 +48,7 @@ public class PackManagerMixin {
         if (original.containsKey(PACK_ID)) return; // already present (e.g. double-scan)
 
         Path packRoot = FabricLoader.getInstance().getGameDir().resolve("atomicoffe");
-        ensurePackMeta(packRoot);
+        ensureClientPackMeta(packRoot);
 
         ResourcePackInfo info = new ResourcePackInfo(
                 PACK_ID,
@@ -90,7 +90,7 @@ public class PackManagerMixin {
      * Without this file, {@link ResourcePackProfile#loadMetadata} cannot parse the pack
      * and will silently return {@code null} for the profile.
      */
-    private static void ensurePackMeta(Path packRoot) {
+    private static void ensureClientPackMeta(Path packRoot) {
         Path meta = packRoot.resolve("pack.mcmeta");
         if (Files.exists(meta)) return;
         try {

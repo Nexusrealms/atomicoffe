@@ -44,7 +44,7 @@ public class ServerDataPackMixin {
         }
 
         Path packRoot = FabricLoader.getInstance().getGameDir().resolve("atomicoffe");
-        ensurePackMeta(packRoot);
+        ensureServerPackMeta(packRoot);
         ensureDataDir(packRoot);
 
         ResourcePackInfo info = new ResourcePackInfo(
@@ -81,7 +81,7 @@ public class ServerDataPackMixin {
         cir.setReturnValue(modified);
     }
 
-    private static void ensurePackMeta(Path packRoot) {
+    private static void ensureServerPackMeta(Path packRoot) {
         Path meta = packRoot.resolve("pack.mcmeta");
         if (Files.exists(meta)) return;
         try {
