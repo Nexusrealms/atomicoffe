@@ -6,7 +6,7 @@ title: Add as Dependency
 # Adding Atomicoffe as a Dependency
 
 If you are building a Fabric mod and want to depend on Atomicoffe (e.g. to interact with its Lua runtime or APIs at compile time), add it from the GitLab Maven registry.
-
+Get the latest version number from [Modrinth](https://modrinth.com/mod/atomicoffe)
 ## Coordinates
 
 | Property | Value |
@@ -26,12 +26,6 @@ repositories {
     maven {
         name = "NexusRealms GitLab"
         url = uri("https://gitlab.nexusrealms.de/api/v4/projects/39/packages/maven")
-        // Only needed if the package is private:
-        // credentials(HttpHeaderCredentials) {
-        //     name = "Private-Token"
-        //     value = System.getenv("GITLAB_TOKEN")
-        // }
-        // authentication { header(HttpHeaderAuthentication) }
     }
 }
 
